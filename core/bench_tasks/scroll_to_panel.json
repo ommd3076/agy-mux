@@ -1,0 +1,15 @@
+{
+  "name": "scroll_to_panel",
+  "goal": "open the panel below the fold",
+  "page": "scroll_to_panel.html",
+  "plan": [
+    {"kind": "scroll", "target": {"selector": "#top"}, "delta_x": 0, "delta_y": 1500},
+    {"kind": "click", "target": {"selector": "#open-panel"}},
+    {"kind": "done"}
+  ],
+  "check": null,
+  "checker": {"kind": "page_text", "selector": "#status", "text": "panel open"},
+  "param_names": {},
+  "params": {},
+  "replay": true
+}

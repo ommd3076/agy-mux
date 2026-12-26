@@ -1,0 +1,11 @@
+{
+  "name": "click_counter",
+  "goal": "click the go button",
+  "page": "click_counter.html",
+  "plan": [{"kind": "click", "target": {"selector": "#go"}}, {"kind": "done"}],
+  "check": null,
+  "checker": {"kind": "hit", "key": "go", "delta": 1},
+  "param_names": {},
+  "params": {},
+  "replay": true
+}

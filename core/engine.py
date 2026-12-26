@@ -23,6 +23,7 @@ import json
 import logging
 import os
 import subprocess
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -189,17 +190,63 @@ def resolve_browser_binary(preference: str | None = None) -> Path | None:
                     return candidate
     else:
         import shutil
-        names = (
-            ("brave-browser", "brave", "msedge", "google-chrome", "chromium")
-            if preference and "brave" in preference.lower()
-            else ("msedge", "brave-browser", "brave", "google-chrome", "chromium")
-        )
+        pref = (preference or "").lower()
+        if "brave" in pref:
+            names = ("brave-browser", "brave", "google-chrome", "chromium", "msedge")
+        elif "edge" in pref:
+            names = ("msedge", "microsoft-edge", "google-chrome", "chromium", "brave-browser")
+        else:
+            names = ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "msedge", "microsoft-edge", "brave-browser")
         for name in names:
             found = shutil.which(name)
             if found:
                 return Path(found)
+        mac_apps = [
+            Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
+            Path("/Applications/Chromium.app/Contents/MacOS/Chromium"),
+            Path("/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"),
+            Path("/Applications/Brave Browser.app/Contents/MacOS/Brave Browser"),
+        ]
+        if "brave" in pref:
+            mac_apps.sort(key=lambda p: "Brave" not in str(p))
+        elif "edge" in pref:
+            mac_apps.sort(key=lambda p: "Edge" not in str(p))
+        for candidate in mac_apps:
+            if sys.platform == "darwin" and candidate.is_file():
+                return candidate
 
+    for candidate in _playwright_cache_chromium():
+        return candidate
     return None
+
+
+def _playwright_cache_chromium() -> list[Path]:
+    """Chromium binaries installed by `playwright install chromium` in the standard cache."""
+    roots: list[Path] = []
+    env_root = os.environ.get("PLAYWRIGHT_BROWSERS_PATH")
+    if env_root and env_root != "0":
+        roots.append(Path(env_root))
+    if os.name == "nt":
+        local = os.environ.get("LOCALAPPDATA")
+        base = Path(local) if local else Path.home() / "AppData" / "Local"
+        roots.append(base / "ms-playwright")
+        patterns = ["chrome-win*/chrome.exe"]
+    elif sys.platform == "darwin":
+        roots.append(Path.home() / "Library" / "Caches" / "ms-playwright")
+        patterns = ["chrome-mac*/Chromium.app/Contents/MacOS/Chromium"]
+    else:
+        roots.append(Path(os.environ.get("XDG_CACHE_HOME", str(Path.home() / ".cache"))) / "ms-playwright")
+        patterns = ["chrome-linux*/chrome"]
+    found: list[Path] = []
+    for root in roots:
+        if not root.is_dir():
+            continue
+        for build in sorted(root.glob("chromium-*"), reverse=True):
+            for pattern in patterns:
+                for candidate in sorted(build.glob(pattern)):
+                    if candidate.is_file():
+                        found.append(candidate)
+    return found
 
 
 class BrowserEngine:
@@ -212,21 +259,25 @@ class BrowserEngine:
 
     def __init__(
         self,
-        endpoint: str = "http://127.0.0.1:9222",
+        endpoint: str | None = None,
         *,
         timeout: float = 15.0,
         user_data_dir: Path | str | None = None,
         browser_name: str | None = None,
+        launch_missing: bool = True,
     ) -> None:
+        if endpoint is None:
+            raise ValueError("an explicit loopback CDP endpoint is required; there is no default port")
         parts = urlsplit(endpoint)
         if parts.scheme not in {"http", "https"} or parts.hostname not in {"127.0.0.1", "localhost", "::1"}:
             raise ValueError("CDP endpoint must use HTTP(S) on loopback (127.0.0.1, localhost, or ::1)")
         self.endpoint = endpoint.rstrip("/")
         self.timeout = timeout
-        self.user_data_dir = (
-            Path(user_data_dir) if user_data_dir is not None else Path.home() / ".agent-browser-profile"
-        )
+        # No default profile: the personal browser profile is never used implicitly.
+        self.user_data_dir: Path | None = Path(user_data_dir) if user_data_dir is not None else None
         self.browser_name = browser_name
+        # When False, connect() only attaches to a running endpoint and never starts a browser.
+        self.launch_missing = launch_missing
         self._playwright: Playwright | None = None
         self._browser: Browser | None = None
         self._attached_tabs: dict[str, TabSession] = {}
@@ -297,6 +348,10 @@ class BrowserEngine:
         # 1. Probe <endpoint>/json/version; if already active, attach without spawning
         version_info = await asyncio.to_thread(self._check_cdp_available, 0.5)
         if not (version_info and version_info.get("webSocketDebuggerUrl")):
+            if not self.launch_missing:
+                raise EngineError(f"No browser is exposing CDP at {self.endpoint} and launching is disabled")
+            if self.user_data_dir is None:
+                raise EngineError("Launching a browser needs an explicit user_data_dir; no default profile is used")
             # 2. Resolve browser binary from standard locations
             binary = resolve_browser_binary(browser_name or self.browser_name)
             if binary is None:
@@ -305,7 +360,9 @@ class BrowserEngine:
                     f"and no active CDP endpoint was reachable at {self.endpoint}"
                 )
 
-            port = parts.port or 9222
+            if parts.port is None:
+                raise EngineError("the CDP endpoint must name an explicit port")
+            port = parts.port
             self.user_data_dir.mkdir(parents=True, exist_ok=True)
             cmd = [
                 str(binary),
@@ -370,8 +427,8 @@ class BrowserEngine:
 
     async def connect_with_profile(
         self,
-        port: int = 9222,
-        profile_dir: str | Path = ".agent_browser_profile",
+        port: int,
+        profile_dir: str | Path,
         start_url: str | None = None,
         *,
         browser_name: str | None = None,
@@ -384,10 +441,9 @@ class BrowserEngine:
         Parameters
         ----------
         port: int
-            The loopback debugging port (default 9222).
+            The loopback debugging port. Required; there is no default.
         profile_dir: str | Path
-            The persistent profile directory (default ".agent_browser_profile").
-            If relative, resolved under Path.home() outside the repository.
+            The profile directory. Required; relative paths resolve under Path.home().
         start_url: str | None
             On cold launch, passed as the browser's initial URL without opening extra tabs.
             On a warm existing CDP endpoint, ignored (no process is spawned and no tabs
@@ -417,14 +473,26 @@ class BrowserEngine:
         self,
         url_substring: str = "figma.com",
         fallback_url: str = "https://www.figma.com",
+        *,
+        allow_open_tab: bool = False,
     ) -> TabSession:
-        """Attach to a matching page or navigate the managed blank tab to fallback_url."""
+        """Attach to a page whose URL contains url_substring.
+
+        Without allow_open_tab (default) this only attaches: no page is opened and no
+        existing blank tab is navigated; TargetNotFoundError is raised when nothing matches.
+        With allow_open_tab=True, a blank tab is navigated to fallback_url, or a new page is
+        opened when there is no blank tab.
+        """
         await self.connect()
         assert self._browser is not None
         needle = url_substring.casefold()
         pages = [page for context in self._browser.contexts for page in context.pages]
         selected = next((page for page in pages if needle in page.url.casefold()), None)
         if selected is None:
+            if not allow_open_tab:
+                raise TargetNotFoundError(
+                    f"No existing tab URL contains {url_substring!r}. Pass allow_open_tab=True to open one."
+                )
             selected = next((page for page in pages if page.url in {"about:blank", "chrome://newtab/", "edge://newtab/"}), None)
             if selected is None:
                 context = self._browser.contexts[0] if self._browser.contexts else await self._browser.new_context()
@@ -578,7 +646,7 @@ async def _main(endpoint: str, start_url: str | None = None, browser: str | None
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--endpoint", default="http://127.0.0.1:9222", help="Loopback browser debugging endpoint")
+    parser.add_argument("--endpoint", required=True, help="Loopback browser debugging endpoint, with an explicit port")
     parser.add_argument("--url", default=None, help="Initial URL to open on cold launch")
     parser.add_argument("--browser", default=None, help="Preferred browser (brave, edge)")
     parser.add_argument("--log-level", default="INFO", choices=("DEBUG", "INFO", "WARNING", "ERROR"))

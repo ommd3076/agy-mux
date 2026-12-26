@@ -22,6 +22,8 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
+from tests.helpers import missing_browser
+
 from core.engine import (
     BrowserEngine,
     CDPError,
@@ -140,7 +142,7 @@ class TestLiveBrowserIntegration(unittest.IsolatedAsyncioTestCase):
         try:
             import playwright.async_api  # noqa: F401
         except ImportError as exc:
-            raise unittest.SkipTest(
+            missing_browser(
                 f"Playwright library genuinely unavailable in active environment: {exc}. "
                 "Install dependencies with 'python -m pip install -r requirements.txt'."
             )
@@ -148,7 +150,7 @@ class TestLiveBrowserIntegration(unittest.IsolatedAsyncioTestCase):
         # Check browser binary availability
         browser_bin = _find_browser_binary()
         if not browser_bin:
-            raise unittest.SkipTest(
+            missing_browser(
                 "Chromium/Edge browser binary genuinely unavailable on this system "
                 "(searched Program Files and PATH for msedge, chrome, chromium, google-chrome)."
             )
@@ -193,7 +195,7 @@ class TestLiveBrowserIntegration(unittest.IsolatedAsyncioTestCase):
 
         if not ready:
             cls.tearDownClass()
-            raise unittest.SkipTest(f"Could not connect to isolated browser CDP endpoint at {cls.cdp_endpoint}")
+            missing_browser(f"Could not connect to isolated browser CDP endpoint at {cls.cdp_endpoint}")
 
     @classmethod
     def tearDownClass(cls) -> None:

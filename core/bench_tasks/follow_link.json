@@ -1,0 +1,11 @@
+{
+  "name": "follow_link",
+  "goal": "open the details page",
+  "page": "follow_link.html",
+  "plan": [{"kind": "click", "target": {"selector": "#details"}}, {"kind": "done"}],
+  "check": null,
+  "checker": {"kind": "path", "equals": "/detail.html"},
+  "param_names": {},
+  "params": {},
+  "replay": true
+}

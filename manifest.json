@@ -1,22 +1,28 @@
 {
-  "name": "agy-computer-use-engine",
-  "version": "0.2.2",
-  "description": "Async, target-scoped browser automation powered primarily by Playwright connect_over_cdp with per-page CDPSession fallback for canvas and Fetch interception",
+  "name": "agy-mux",
+  "version": "0.3.0",
+  "description": "Drives one existing browser tab over CDP with durable step records, fencing leases and consequence rules",
   "runtime": "Python >= 3.11",
-  "entrypoint": "core.engine:main",
+  "entrypoint": "core.cli:main",
   "capabilities": [
     "playwright_connect_over_cdp",
-    "target_discovery_and_selection",
-    "dom_interaction_and_snapshotting",
-    "tab_scoped_input_serialization",
-    "canvas_coordinate_cdp_fallback",
-    "bounded_passive_network_observation",
-    "opt_in_fetch_interception_with_timeout",
-    "managed_cdp_browser_bootstrap"
+    "attach_only_target_selection",
+    "durable_run_store_sqlite",
+    "fencing_leases_and_recovery",
+    "step_intent_before_input",
+    "consequence_rules_evaluated_in_page",
+    "typed_text_redaction",
+    "planners_gemini_openai_scripted",
+    "named_fault_points",
+    "structural_fingerprints",
+    "trace_save_and_replay_without_planner",
+    "drift_stops_replay_with_reason",
+    "geometry_critic_measured_boxes",
+    "scripted_benchmark_on_local_pages"
   ],
   "bindings": {
     "transport": "playwright_cdp",
-    "default_endpoint": "http://127.0.0.1:9222",
+    "default_endpoint": "none: --endpoint is required and port 9222 is refused",
     "scope": "selected_page_target",
     "tab_lifecycle": "never_close_pages_or_contexts"
   },
@@ -27,6 +33,11 @@
     "background_execution": "no_guaranteed_unthrottled_background_execution",
     "throttling": "subject_to_browser_and_os_lifecycle_throttling",
     "webgl_canvas": "no_dom_access_within_canvas_pixel_buffers",
-    "interception_guarantee": "best_effort_continuation_with_failure_metrics"
+    "interception_guarantee": "best_effort_continuation_with_failure_metrics",
+    "consequence_rules": "heuristic by role, type and accessible name; not a guarantee",
+    "unknown_steps": "an input that timed out is recorded as unknown and never repeated",
+    "replay_scope": "replays selector steps only; point and navigation steps cannot be traced",
+    "fingerprint": "structural only; a change of text or position that keeps role, name, match count and structure is not drift",
+    "benchmark": "scripted planner only; no model result is reported"
   }
 }

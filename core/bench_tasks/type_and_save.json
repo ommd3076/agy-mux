@@ -1,0 +1,16 @@
+{
+  "name": "type_and_save",
+  "goal": "type ada into the name field and save the profile",
+  "page": "type_and_save.html",
+  "plan": [
+    {"kind": "click", "target": {"selector": "#name"}},
+    {"kind": "type", "target": {"selector": "#name"}, "text": "ada"},
+    {"kind": "click", "target": {"selector": "#save"}},
+    {"kind": "done"}
+  ],
+  "check": null,
+  "checker": {"kind": "saved", "field": "name", "equals": "ada"},
+  "param_names": {"2": "name"},
+  "params": {"name": "ada"},
+  "replay": true
+}

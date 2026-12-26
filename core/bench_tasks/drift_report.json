@@ -1,0 +1,12 @@
+{
+  "name": "drift_report",
+  "goal": "open the report",
+  "page": "drift_report.html",
+  "plan": [{"kind": "click", "target": {"selector": "#open"}}, {"kind": "done"}],
+  "check": null,
+  "checker": {"kind": "hit", "key": "open", "delta": 1},
+  "param_names": {},
+  "params": {},
+  "replay": true,
+  "drift_variant": "v2"
+}

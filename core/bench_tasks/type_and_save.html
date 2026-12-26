@@ -1,0 +1,7 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Profile</title></head>
+<body>
+<h1>Profile</h1>
+<input id="name" type="text" aria-label="Name">
+<button id="save" onclick="fetch('/save?field=name&value=' + encodeURIComponent(document.getElementById('name').value), {method: 'POST'})">Save profile</button>
+</body></html>

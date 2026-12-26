@@ -1,4 +1,4 @@
-"""Browser automation engine package."""
+"""agy-mux: drive one existing browser tab over CDP and record every step durably."""
 
 from core.engine import (
     BrowserEngine,

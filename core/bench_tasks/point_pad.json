@@ -1,0 +1,15 @@
+{
+  "name": "point_pad",
+  "goal": "tap the pad twice by its position",
+  "page": "point_pad.html",
+  "plan": [
+    {"kind": "click", "target": {"point": {"x": 180, "y": 130}}},
+    {"kind": "click", "target": {"point": {"x": 180, "y": 130}}},
+    {"kind": "done"}
+  ],
+  "check": null,
+  "checker": {"kind": "hit", "key": "pad", "delta": 2},
+  "param_names": {},
+  "params": {},
+  "replay": false
+}
