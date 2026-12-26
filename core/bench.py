@@ -222,7 +222,7 @@ def _free_port() -> int:
 
 
 def launch_temporary_browser() -> TempBrowser:
-    binary = resolve_browser_binary("edge") or resolve_browser_binary()
+    binary = resolve_browser_binary("edge" if os.name == "nt" else None)
     if binary is None:
         raise BenchError("no Chromium or Edge binary found")
     port = _free_port()
@@ -240,7 +240,9 @@ def launch_temporary_browser() -> TempBrowser:
     if hasattr(os, "geteuid") and os.geteuid() == 0:
         cmd.append("--no-sandbox")
     cmd.append("about:blank")
-    process = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    log_path = profile / "agy-browser-stderr.log"
+    with log_path.open("wb") as log:
+        process = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=log)
     browser = TempBrowser(process=process, port=port, profile=profile)
     deadline = time.monotonic() + 30
     while time.monotonic() < deadline:
@@ -252,8 +254,12 @@ def launch_temporary_browser() -> TempBrowser:
                     return browser
         except OSError:
             time.sleep(0.2)
+    code = process.poll()
+    detail = log_path.read_text(encoding="utf-8", errors="replace")[-1500:].strip()
     browser.stop()
-    raise BenchError("the temporary browser did not expose CDP on its port")
+    raise BenchError(
+        f"the temporary browser did not expose CDP on its port ({binary.name}, exit code {code}): {detail}"
+    )
 
 
 def _open_page(endpoint: str, url: str) -> str:

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import subprocess
 import sys
+import tempfile
 import time
 import unittest
 
@@ -115,6 +116,45 @@ class TestPausedWorkerAfterTakeover(FaultCase):
             self.assertEqual(len(store.steps(run_id)), 1, "the stale worker wrote no further steps")
             self.assertEqual([s.status for s in store.steps(run_id)], ["unknown"])
             self.assertEqual(store.get_run(run_id).status, "interrupted_unknown")
+
+
+_OPEN_STORE = """
+import sys, time
+from core.store import RunStore
+print("ready", flush=True)
+start = float(sys.stdin.readline())
+for index in range(int(sys.argv[2])):
+    while time.time() < start + index * 0.15:
+        pass
+    store = RunStore(f"{sys.argv[1]}/first-{index}.db")
+    assert store.schema_version() == 1
+    assert store.list_runs() == []
+    store.close()
+"""
+
+
+class TestFirstOpen(unittest.TestCase):
+    def test_processes_opening_a_new_database_together_all_succeed(self) -> None:
+        """Two workers that start on a fresh machine both create the schema; exactly one may do it."""
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+            workers = [
+                subprocess.Popen(
+                    [sys.executable, "-c", _OPEN_STORE, folder, "20"],
+                    cwd=PROJECT_ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                )
+                for _ in range(8)
+            ]
+            for worker in workers:
+                assert worker.stdout is not None
+                self.assertEqual(worker.stdout.readline().strip(), "ready")
+            start = time.time() + 0.3
+            for worker in workers:
+                assert worker.stdin is not None
+                worker.stdin.write(f"{start}\n")
+                worker.stdin.flush()
+            for worker in workers:
+                _, err = worker.communicate(timeout=60)
+                self.assertEqual(worker.returncode, 0, err[-600:])
 
 
 if __name__ == "__main__":

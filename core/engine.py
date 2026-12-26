@@ -154,7 +154,7 @@ class TabSession:
 
 
 def resolve_browser_binary(preference: str | None = None) -> Path | None:
-    """Resolve installed msedge.exe or brave.exe from standard Windows directories (or PATH)."""
+    """Find an installed Chromium browser: standard Windows or macOS folders, PATH, then Playwright's cache."""
     if os.name == "nt":
         candidate_roots: list[Path] = []
         for env_var in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA"):
@@ -183,6 +183,7 @@ def resolve_browser_binary(preference: str | None = None) -> Path | None:
                 Path("BraveSoftware/Brave-Browser/Application/brave.exe"),
             ]
 
+        relative_subpaths.append(Path("Google/Chrome/Application/chrome.exe"))
         for root in candidate_roots:
             for subpath in relative_subpaths:
                 candidate = root / subpath

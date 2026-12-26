@@ -39,16 +39,35 @@ _MIGRATION_RE = re.compile(r"^(\d{4})_[a-z0-9_]+\.sql$")
 
 
 def _enable_wal(conn: sqlite3.Connection) -> None:
-    """Switch to WAL. On Windows the first switch can fail with a transient 'disk I/O error' while
-    another process (a scanner, another opener) holds the file; a short bounded retry clears it."""
-    for attempt in range(1, 6):
+    """Switch to WAL, trying again for up to five seconds.
+
+    While another process creates or opens the same file, SQLite can answer "database is locked"
+    here without waiting for the busy timeout, and Windows can answer "disk I/O error".
+    """
+    deadline = time.monotonic() + 5.0
+    while True:
         try:
             conn.execute("PRAGMA journal_mode=WAL")
             return
         except sqlite3.OperationalError as exc:
-            if attempt == 5 or "disk i/o" not in str(exc).lower():
+            transient = any(text in str(exc).lower() for text in ("locked", "busy", "disk i/o"))
+            if not transient or time.monotonic() >= deadline:
                 raise
-            time.sleep(0.05 * attempt)
+            time.sleep(0.02)
+
+
+def _split_statements(script: str) -> list[str]:
+    """Split a migration into statements, so that all of them run in one explicit transaction."""
+    statements: list[str] = []
+    buffer = ""
+    for line in script.splitlines(keepends=True):
+        buffer += line
+        if sqlite3.complete_statement(buffer):
+            statements.append(buffer)
+            buffer = ""
+    if any(line.strip() and not line.strip().startswith("--") for line in buffer.splitlines()):
+        raise StoreError("a migration ends with an incomplete statement")
+    return statements
 
 
 class StoreError(RuntimeError):
@@ -210,11 +229,11 @@ class RunStore:
             self.path.parent.mkdir(parents=True, exist_ok=True)
         self._conn = sqlite3.connect(str(self.path), isolation_level=None, timeout=5.0)
         self._conn.row_factory = sqlite3.Row
-        _enable_wal(self._conn)
-        self._conn.execute("PRAGMA foreign_keys=ON")
-        self._conn.execute("PRAGMA synchronous=FULL")
-        self._conn.execute("PRAGMA busy_timeout=5000")
         try:
+            self._conn.execute("PRAGMA busy_timeout=5000")
+            _enable_wal(self._conn)
+            self._conn.execute("PRAGMA foreign_keys=ON")
+            self._conn.execute("PRAGMA synchronous=FULL")
             self._migrate()
         except BaseException:
             self._conn.close()
@@ -243,16 +262,17 @@ class RunStore:
         for version, path in _migrations():
             if version <= current:
                 continue
-            script = path.read_text(encoding="utf-8")
+            statements = _split_statements(path.read_text(encoding="utf-8"))
             try:
-                self._conn.executescript(
-                    f"BEGIN IMMEDIATE;\n{script}\nPRAGMA user_version={version};\nCOMMIT;"
-                )
+                self._begin()
+                # Read the version again under the write lock: another process may have just migrated.
+                if self.schema_version() < version:
+                    for statement in statements:
+                        self._conn.execute(statement)
+                    self._conn.execute(f"PRAGMA user_version={version}")
+                self._commit()
             except sqlite3.Error as exc:
-                try:
-                    self._conn.execute("ROLLBACK")
-                except sqlite3.Error:
-                    pass
+                self._rollback()
                 raise StoreError(f"migration {path.name} failed: {exc}") from exc
             current = version
 

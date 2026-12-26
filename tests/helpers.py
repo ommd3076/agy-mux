@@ -39,7 +39,7 @@ def missing_browser(message: str) -> None:
 
 
 def find_browser() -> Path | None:
-    return resolve_browser_binary("edge") or resolve_browser_binary()
+    return resolve_browser_binary("edge" if os.name == "nt" else None)
 
 
 def free_port() -> int:
@@ -102,7 +102,9 @@ def launch_browser() -> BrowserProcess:
     if hasattr(os, "geteuid") and os.geteuid() == 0:
         cmd.append("--no-sandbox")
     cmd.append("about:blank")
-    process = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    log_path = profile / "agy-browser-stderr.log"
+    with log_path.open("wb") as log:
+        process = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=log)
     browser = BrowserProcess(process=process, port=port, profile=profile)
     deadline = time.monotonic() + 30
     while time.monotonic() < deadline:
@@ -114,8 +116,12 @@ def launch_browser() -> BrowserProcess:
                     return browser
         except OSError:
             time.sleep(0.2)
+    code = process.poll()
+    detail = log_path.read_text(encoding="utf-8", errors="replace")[-1500:].strip()
     browser.stop()
-    raise RuntimeError("the temporary browser did not expose CDP on its port")
+    raise RuntimeError(
+        f"the temporary browser did not expose CDP on its port ({binary.name}, exit code {code}): {detail}"
+    )
 
 
 class _MissingBrowser(RuntimeError):
