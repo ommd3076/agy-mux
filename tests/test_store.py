@@ -115,6 +115,30 @@ class TestLeases(StoreTestCase):
         self.assertEqual(self.store.get_run("same-target").status, "interrupted")
         self.assertEqual(self.store.get_run("other-target").status, "running")
 
+    def test_lease_for_other_target_cannot_mutate_run_even_with_same_fencing(self) -> None:
+        lease_t1 = self.acquire(target="t1", owner="w1")
+        lease_t2 = self.acquire(target="t2", owner="w2")
+        self.assertEqual(lease_t1.fencing, lease_t2.fencing)
+        run_id = self.new_run(lease_t1, run_id="r-t1", target="t1")
+        seq = self.store.begin_step(lease_t1, run_id, {"kind": "wait", "seconds": 0.0})
+
+        with self.assertRaises(StoreError):
+            self.store.finish_step(lease_t2, run_id, seq, "done")
+        with self.assertRaises(StoreError):
+            self.store.begin_step(lease_t2, run_id, {"kind": "wait", "seconds": 0.0})
+        with self.assertRaises(StoreError):
+            self.store.record_drift(lease_t2, run_id, "cross-target")
+        with self.assertRaises(StoreError):
+            self.store.record_fallback(lease_t2, run_id, "other-model")
+        with self.assertRaises(StoreError):
+            self.store.interrupt_run(lease_t2, run_id, reason="cross-target")
+        with self.assertRaises(StoreError):
+            self.store.finish_run(lease_t2, run_id, "failed")
+
+        self.store.finish_step(lease_t1, run_id, seq, "done")
+        self.store.finish_run(lease_t1, run_id, "succeeded")
+        self.assertEqual(self.store.get_run(run_id).status, "succeeded")
+
     def test_lease_key_is_the_same_for_loopback_spellings_of_one_port(self) -> None:
         spellings = [
             "http://127.0.0.1:9333",

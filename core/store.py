@@ -279,6 +279,10 @@ class RunStore:
     def _now(self) -> float:
         return float(self._clock())
 
+    def _check_run_lease(self, lease: Lease, endpoint: str, target_id: str) -> None:
+        if lease.key != lease_key(endpoint, target_id):
+            raise StoreError("lease does not belong to this run's endpoint and target")
+
     def _begin(self) -> None:
         self._conn.execute("BEGIN IMMEDIATE")
 
@@ -512,9 +516,12 @@ class RunStore:
         self._begin()
         try:
             now = self._check_lease(lease, live=True)
-            run = self._conn.execute("SELECT status, max_steps FROM runs WHERE id = ?", (run_id,)).fetchone()
+            run = self._conn.execute(
+                "SELECT status, max_steps, endpoint, target_id FROM runs WHERE id = ?", (run_id,)
+            ).fetchone()
             if run is None:
                 raise StoreError(f"no run {run_id!r}")
+            self._check_run_lease(lease, run["endpoint"], run["target_id"])
             if run["status"] != "running":
                 raise RunStateError(f"run {run_id} is {run['status']}, not running")
             if self._conn.execute(
@@ -558,10 +565,13 @@ class RunStore:
         try:
             now = self._check_lease(lease, live=True)
             row = self._conn.execute(
-                "SELECT status, fencing, started_at FROM steps WHERE run_id = ? AND sequence = ?", (run_id, sequence)
+                "SELECT s.status, s.fencing, s.started_at, r.endpoint, r.target_id "
+                "FROM steps s JOIN runs r ON r.id = s.run_id WHERE s.run_id = ? AND s.sequence = ?",
+                (run_id, sequence),
             ).fetchone()
             if row is None:
                 raise StepStateError(f"no step {sequence} in run {run_id}")
+            self._check_run_lease(lease, row["endpoint"], row["target_id"])
             if row["status"] != "intent":
                 raise StepStateError(f"step {sequence} of run {run_id} is {row['status']}, not an open intent")
             if int(row["fencing"]) != lease.fencing:
@@ -588,7 +598,7 @@ class RunStore:
         self._begin()
         try:
             now = self._check_lease(lease, live=True)
-            created = self._require_running(run_id)
+            created = self._require_running(run_id, lease)
             if self._conn.execute(
                 "SELECT 1 FROM steps WHERE run_id = ? AND status = 'intent'", (run_id,)
             ).fetchone():
@@ -615,7 +625,7 @@ class RunStore:
         self._begin()
         try:
             now = self._check_lease(lease, live=False)
-            created = self._require_running(run_id)
+            created = self._require_running(run_id, lease)
             now = _clamp(now, created)
             intent = self._conn.execute(
                 "SELECT sequence, started_at FROM steps WHERE run_id = ? AND status = 'intent'", (run_id,)
@@ -694,11 +704,15 @@ class RunStore:
         )
         return [change]
 
-    def _require_running(self, run_id: str) -> float:
-        """Inside a transaction: the run must be running. Returns its creation time."""
-        row = self._conn.execute("SELECT status, created_at FROM runs WHERE id = ?", (run_id,)).fetchone()
+    def _require_running(self, run_id: str, lease: Lease | None = None) -> float:
+        """Inside a transaction: the run must be running (and owned by lease if given). Returns its creation time."""
+        row = self._conn.execute(
+            "SELECT status, created_at, endpoint, target_id FROM runs WHERE id = ?", (run_id,)
+        ).fetchone()
         if row is None:
             raise StoreError(f"no run {run_id!r}")
+        if lease is not None:
+            self._check_run_lease(lease, row["endpoint"], row["target_id"])
         if row["status"] != "running":
             raise RunStateError(f"run {run_id} is {row['status']}, not running")
         return float(row["created_at"])
@@ -740,7 +754,7 @@ class RunStore:
         self._begin()
         try:
             self._check_lease(lease, live=True)
-            self._require_running(run_id)
+            self._require_running(run_id, lease)
             self._conn.execute("UPDATE runs SET drift_reason = ? WHERE id = ?", (reason[:500], run_id))
             self._commit()
         except BaseException:
@@ -752,7 +766,7 @@ class RunStore:
         self._begin()
         try:
             self._check_lease(lease, live=True)
-            self._require_running(run_id)
+            self._require_running(run_id, lease)
             self._conn.execute("UPDATE runs SET fallback_model = ? WHERE id = ?", (model[:200], run_id))
             self._commit()
         except BaseException:
